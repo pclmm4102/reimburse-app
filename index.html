@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>报销助手-安全增强版</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <style>
+        body { background-color: #f8fafc; font-family: -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+        .card { background: white; border-radius: 12px; box-shadow: 0 4px 6px -1px rgba(0,0,0,0.1); border: 1px solid #e2e8f0; }
+        .input-group label { font-size: 0.75rem; font-weight: 700; color: #64748b; margin-bottom: 2px; display: block; }
+        .custom-input { width: 100%; border: 1px solid #cbd5e1; border-radius: 8px; padding: 10px; background: #fff; font-size: 16px; outline: none; transition: border 0.2s; }
+        .custom-input:focus { border-color: #3b82f6; ring: 2px #bfdbfe; }
+        
+        .dropdown-list {
+            position: absolute; z-index: 100; width: 100%; max-height: 200px;
+            overflow-y: auto; background: white; border: 1px solid #e2e8f0;
+            border-radius: 8px; box-shadow: 0 10px 15px -3px rgba(0,0,0,0.1); margin-top: 4px;
+        }
+        .dropdown-item { padding: 10px; border-bottom: 1px solid #f1f5f9; }
+        
+        .table-container { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+        .sticky-footer { position: fixed; bottom: 0; left: 0; right: 0; background: white; border-top: 1px solid #e2e8f0; padding: 12px 16px; display: flex; align-items: center; justify-content: space-between; z-index: 50; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
+    </style>
+</head>
+<body class="p-3 pb-32">
+    <div class="max-w-md mx-auto">
+        <!-- 头部：新增备份/恢复 -->
+        <header class="flex justify-between items-center mb-4">
+            <div>
+                <h1 class="text-xl font-bold text-slate-800">报销助手 <span class="text-xs font-normal text-slate-400">v4.0</span></h1>
+            </div>
+            <div class="flex gap-2">
+                <button onclick="exportBackup()" class="text-[10px] bg-slate-100 px-2 py-1 rounded border border-slate-200">导出备份</button>
+                <button onclick="document.getElementById('restoreInput').click()" class="text-[10px] bg-slate-100 px-2 py-1 rounded border border-slate-200">恢复数据</button>
+                <input type="file" id="restoreInput" class="hidden" accept=".json" onchange="importBackup(event)">
+            </div>
+        </header>
+
+        <!-- 录入面板 -->
+        <div class="card p-4 mb-4 border-t-4 border-blue-600">
+            <div class="space-y-3">
+                <div class="input-group">
+                    <label>发生日期</label>
+                    <input type="date" id="date" class="custom-input">
+                </div>
+
+                <div class="relative input-group">
+                    <label class="flex justify-between">
+                        <span>项目编号</span>
+                        <span id="dbStatus" class="font-normal text-blue-500">未加载库</span>
+                    </label>
+                    <div class="flex gap-2">
+                        <input type="text" id="projectNo" placeholder="输入编号或名称..." class="custom-input flex-1" oninput="searchProject(this.value)" onfocus="searchProject(this.value)">
+                        <button onclick="document.getElementById('dbInput').click()" class="bg-slate-50 px-3 border rounded-lg text-slate-400">库</button>
+                    </div>
+                    <input type="file" id="dbInput" class="hidden" accept=".xlsx,.xls,.csv" onchange="handleDbUpload(event)">
+                    <div id="projectDropdown" class="dropdown-list hidden"></div>
+                </div>
+
+                <div class="input-group">
+                    <label>项目名称</label>
+                    <input type="text" id="projectName" readonly class="custom-input bg-slate-50 text-slate-500" placeholder="选择编号后自动带出">
+                </div>
+
+                <div class="grid grid-cols-2 gap-3">
+                    <div class="input-group">
+                        <label>费用类别</label>
+                        <select id="type" class="custom-input" onchange="checkKm()">
+                            <option value="交通费">交通费</option>
+                            <option value="住宿费">住宿费</option>
+                            <option value="招待费">招待费</option>
+                            <option value="餐费">餐费</option>
+                            <option value="其他">其他</option>
+                        </select>
+                    </div>
+                    <div class="input-group" id="kmBox">
+                        <label>里程 (km)</label>
+                        <input type="number" id="km" placeholder="0" class="custom-input" oninput="calcByKm()">
+                    </div>
+                </div>
+
+                <div class="input-group">
+                    <label>金额 (元)</label>
+                    <input type="number" id="amount" class="custom-input font-bold text-blue-700 text-lg" placeholder="0.00">
+                </div>
+
+                <div class="input-group">
+                    <label>备注</label>
+                    <input type="text" id="memo" placeholder="例如：上海-苏州 过路费" class="custom-input">
+                </div>
+
+                <button id="addBtn" onclick="saveOne()" class="w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-lg active:scale-[0.98] transition-transform">
+                    确认录入 (不清除内容)
+                </button>
+            </div>
+        </div>
+
+        <!-- 记录列表 -->
+        <div class="flex justify-between items-end mb-2 px-1">
+            <h2 class="font-bold text-slate-700">我的记录 <span id="count" class="text-blue-500">0</span></h2>
+            <button onclick="clearList()" class="text-xs text-red-400">清空当前列表</button>
+        </div>
+
+        <div class="card overflow-hidden">
+            <div class="table-container">
+                <table class="w-full text-sm text-left">
+                    <thead class="bg-slate-50 text-slate-400 text-[10px]">
+                        <tr>
+                            <th class="px-4 py-3 font-bold">项目/明细</th>
+                            <th class="px-4 py-3 text-right">金额</th>
+                            <th class="px-4 py-3 text-center">操作</th>
+                        </tr>
+                    </thead>
+                    <tbody id="listBody" class="divide-y divide-slate-100">
+                        <!-- JS渲染 -->
+                    </tbody>
+                </table>
+            </div>
+            <div id="emptyTip" class="py-12 text-center text-slate-300">暂无任何录入记录</div>
+        </div>
+    </div>
+
+    <!-- 底部统计 -->
+    <div class="sticky-footer">
+        <div>
+            <div class="text-[10px] text-slate-400 font-bold">累计报销金额</div>
+            <div class="text-2xl font-black text-blue-600">¥<span id="totalVal">0.00</span></div>
+        </div>
+        <button onclick="copyData()" class="bg-green-600 text-white px-8 py-3 rounded-xl font-bold shadow-md active:opacity-80">
+            一键复制
+        </button>
+    </div>
+
+    <script>
+        let DB = []; // 项目库
+        let LIST = []; // 录入记录
+
+        window.onload = () => {
+            document.getElementById('date').valueAsDate = new Date();
+            // 加载本地数据
+            const savedDb = localStorage.getItem('_reim_db_v4');
+            if (savedDb) {
+                DB = JSON.parse(savedDb);
+                updateDbLabel();
+            }
+            const savedList = localStorage.getItem('_reim_list_v4');
+            if (savedList) {
+                LIST = JSON.parse(savedList);
+                renderTable();
+            }
+        };
+
+        // --- 存储功能 ---
+        function saveToLocal() {
+            localStorage.setItem('_reim_list_v4', JSON.stringify(LIST));
+        }
+
+        // --- 库操作 ---
+        function handleDbUpload(e) {
+            const file = e.target.files[0];
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                const data = new Uint8Array(ev.target.result);
+                const wb = XLSX.read(data, {type:'array'});
+                let res = [];
+                wb.SheetNames.forEach(n => {
+                    const json = XLSX.utils.sheet_to_json(wb.Sheets[n]);
+                    json.forEach(row => {
+                        const code = row['项目编码'] || row['项目号'] || row['项目编号'];
+                        const name = row['项目名称'];
+                        if(code && name) res.push({id:String(code), name:String(name)});
+                    });
+                });
+                if(res.length > 0) {
+                    DB = res;
+                    localStorage.setItem('_reim_db_v4', JSON.stringify(DB));
+                    updateDbLabel();
+                    alert("项目库加载成功，共 " + res.length + " 条");
+                }
+            };
+            reader.readAsArrayBuffer(file);
+        }
+
+        function updateDbLabel() {
+            document.getElementById('dbStatus').innerText = "库内 " + DB.length + " 项";
+        }
+
+        function searchProject(q) {
+            const box = document.getElementById('projectDropdown');
+            if(!q && q!=="") return box.classList.add('hidden');
+            const hits = DB.filter(i => i.id.includes(q) || i.name.includes(q)).slice(0,15);
+            if(hits.length > 0) {
+                box.innerHTML = hits.map(h => `
+                    <div class="dropdown-item" onclick="pickProject('${h.id}','${h.name.replace(/'/g,"")}')">
+                        <div class="font-bold text-blue-600 text-sm">${h.id}</div>
+                        <div class="text-xs text-slate-400 truncate">${h.name}</div>
+                    </div>
+                `).join('');
+                box.classList.remove('hidden');
+            } else {
+                box.classList.add('hidden');
+            }
+        }
+
+        function pickProject(id, name) {
+            document.getElementById('projectNo').value = id;
+            document.getElementById('projectName').value = name;
+            document.getElementById('projectDropdown').classList.add('hidden');
+        }
+
+        // --- 计算 ---
+        function checkKm() {
+            document.getElementById('kmBox').style.opacity = (document.getElementById('type').value === '交通费') ? '1' : '0.2';
+        }
+        function calcByKm() {
+            const v = document.getElementById('km').value;
+            if(v && document.getElementById('type').value === '交通费') {
+                document.getElementById('amount').value = (v * 1.0).toFixed(2);
+            }
+        }
+
+        // --- 核心录入：不清除内容 ---
+        function saveOne() {
+            const date = document.getElementById('date').value;
+            const pNo = document.getElementById('projectNo').value;
+            const pName = document.getElementById('projectName').value;
+            const type = document.getElementById('type').value;
+            const amount = document.getElementById('amount').value;
+            const memo = document.getElementById('memo').value;
+
+            if(!pNo || !amount) {
+                alert("编号和金额必填！");
+                return;
+            }
+
+            // 插入到开头
+            LIST.unshift({ date, pNo, pName, type, amount, memo });
+            saveToLocal();
+            renderTable();
+
+            // 按照用户要求：完全不清除！
+            // 只是给按钮一个视觉反馈，告诉用户已经存好了
+            const btn = document.getElementById('addBtn');
+            const oldText = btn.innerText;
+            btn.innerText = "已成功录入！内容已保留";
+            btn.className = "w-full bg-green-500 text-white font-bold py-4 rounded-xl shadow-lg";
+            setTimeout(() => {
+                btn.innerText = oldText;
+                btn.className = "w-full bg-blue-600 text-white font-bold py-4 rounded-xl shadow-lg active:scale-[0.98] transition-transform";
+            }, 1200);
+        }
+
+        function renderTable() {
+            const body = document.getElementById('listBody');
+            const tip = document.getElementById('emptyTip');
+            let sum = 0;
+
+            if(LIST.length === 0) {
+                body.innerHTML = "";
+                tip.classList.remove('hidden');
+                document.getElementById('totalVal').innerText = "0.00";
+                document.getElementById('count').innerText = "0";
+                return;
+            }
+
+            tip.classList.add('hidden');
+            body.innerHTML = LIST.map((item, idx) => {
+                sum += parseFloat(item.amount || 0);
+                return `
+                    <tr class="active:bg-slate-50">
+                        <td class="px-4 py-3">
+                            <div class="text-[10px] text-slate-400">${item.date}</div>
+                            <div class="font-bold text-slate-700">${item.pNo}</div>
+                            <div class="text-[10px] text-slate-500 truncate max-w-[140px]">${item.pName}</div>
+                            <div class="mt-1 flex gap-1">
+                                <span class="bg-blue-100 text-blue-600 text-[9px] px-1 rounded">${item.type}</span>
+                                <span class="text-slate-400 text-[9px] truncate">${item.memo || '-'}</span>
+                            </div>
+                        </td>
+                        <td class="px-4 py-3 text-right font-mono font-bold text-blue-600">¥${item.amount}</td>
+                        <td class="px-4 py-3 text-center">
+                            <button onclick="delRow(${idx})" class="text-red-200">
+                                <svg class="w-5 h-5 mx-auto" fill="currentColor" viewBox="0 0 20 20"><path d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z"></path></svg>
+                            </button>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
+
+            document.getElementById('totalVal').innerText = sum.toFixed(2);
+            document.getElementById('count').innerText = LIST.length;
+        }
+
+        function delRow(i) {
+            if(confirm("确定删除这一条吗？")) {
+                LIST.splice(i, 1);
+                saveToLocal();
+                renderTable();
+            }
+        }
+
+        function clearList() {
+            if(confirm("确定要清空所有记录吗？建议先点击导出备份数据！")) {
+                LIST = [];
+                saveToLocal();
+                renderTable();
+            }
+        }
+
+        function copyData() {
+            if(LIST.length === 0) return alert("没有记录可复制");
+            let t = "";
+            // 复制时倒序，让最早录入的在最上面，符合表格习惯
+            [...LIST].reverse().forEach(row => {
+                t += `${row.date}\t${row.pNo}\t${row.pName}\t${row.type}\t${row.amount}\t${row.memo}\n`;
+            });
+            const el = document.createElement('textarea');
+            el.value = t;
+            document.body.appendChild(el);
+            el.select();
+            document.execCommand('copy');
+            document.body.removeChild(el);
+            alert("已复制到剪贴板！可以直接粘贴到电脑 Excel");
+        }
+
+        // --- 安全备份功能 ---
+        function exportBackup() {
+            if(LIST.length === 0) return alert("没有记录需要备份");
+            const dataStr = JSON.stringify(LIST);
+            const blob = new Blob([dataStr], {type: "application/json"});
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url;
+            a.download = `报销备份_${new Date().toLocaleDateString()}.json`;
+            document.body.appendChild(a);
+            a.click();
+            document.body.removeChild(a);
+        }
+
+        function importBackup(e) {
+            const file = e.target.files[0];
+            if(!file) return;
+            const reader = new FileReader();
+            reader.onload = (ev) => {
+                try {
+                    const data = JSON.parse(ev.target.result);
+                    if(Array.isArray(data)) {
+                        if(confirm(`检测到 ${data.length} 条记录，是否覆盖当前列表？`)) {
+                            LIST = data;
+                            saveToLocal();
+                            renderTable();
+                            alert("恢复成功！");
+                        }
+                    }
+                } catch(err) { alert("备份文件格式错误"); }
+            };
+            reader.readAsText(file);
+        }
+
+        document.addEventListener('click', (e) => {
+            if (!document.getElementById('projectNo').contains(e.target)) {
+                document.getElementById('projectDropdown').classList.add('hidden');
+            }
+        });
+    </script>
+</body>
+</html>
